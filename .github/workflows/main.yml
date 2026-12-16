@@ -1,0 +1,112 @@
+name: Build xaga Kernel & AnyKernel3
+
+on:
+  workflow_dispatch:
+    inputs:
+      stock_boot_url:
+        description: "stock boot.img 直链（可选，填了就额外产出一个 fastboot 可刷的 boot-xaga.img）"
+        type: string
+        default: ""
+  push:
+    branches: [android18-7.3]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEVICE: xaga
+  AK3_COMMIT: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    name: build-xaga
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 释放磁盘空间
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: false
+
+      - name: 安装工具链
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 lld-18 llvm-18 libclang-rt-18-dev \
+            build-essential bc bison flex libssl-dev libelf-dev libdw-dev \
+            dwarves zstd cpio rsync kmod python3 xz-utils zip unzip
+          clang-18 --version
+
+      - name: 合并 xaga defconfig
+        run: |
+          KCONFIG_CONFIG=out/.config scripts/kconfig/merge_config.sh -m -r -O out \
+            arch/arm64/configs/gki_defconfig \
+            arch/arm64/configs/vendor/xiaomi_mt6895.config \
+            arch/arm64/configs/vendor/xaga.config \
+            arch/arm64/configs/vendor/xaga-vendor.config \
+            arch/arm64/configs/vendor/xaga-7.3.config
+          # 必须带 LLVN，否则 CC_IS_CLANG=n，CFI/SCS/LTO/BTF 会被静默关掉
+          make O=out ARCH=arm64 LLVM=-18 olddefconfig
+          grep -E "^CONFIG_(ARCH_MEDIATEK|TARGET_PRODUCT_[A-Z]+|CFI|LTO_CLANG_THIN|DEBUG_INFO_BTF)=" out/.config || true
+
+      - name: 编译 Image.gz + dtb
+        run: make -j"$(nproc)" O=out ARCH=arm64 LLVM=-18 Image.gz dtbs
+
+      - name: 打包 AnyKernel3 zip
+        run: |
+          mkdir -p artifact
+          curl -sSL --retry 3 -o /tmp/ak3.tar.gz \
+            "https://codeload.github.com/osm0sis/AnyKernel3/tar.gz/${AK3_COMMIT}"
+          rm -rf /tmp/ak3 && mkdir -p /tmp/ak3
+          tar xzf /tmp/ak3.tar.gz -C /tmp/ak3 --strip-components=1
+
+          cp out/arch/arm64/boot/Image.gz /tmp/ak3/Image.gz
+          cp tools/anykernel.sh /tmp/ak3/anykernel.sh
+
+          # 清掉模板里的占位目录，避免 AK3 误判要走 systemless / overlay 流程
+          cd /tmp/ak3
+          rm -f modules/system/lib/modules/placeholder patch/placeholder ramdisk/placeholder
+          rmdir -p modules/system/lib/modules modules patch ramdisk 2>/dev/null || true
+
+          sh -n anykernel.sh
+          zip -rq9 "${GITHUB_WORKSPACE}/artifact/${DEVICE}-ak3.zip" . -x '.git*'
+          unzip -l "${GITHUB_WORKSPACE}/artifact/${DEVICE}-ak3.zip" | head -12
+
+      - name: 可选：产出 fastboot 用的 boot.img
+        env:
+          URL: ${{ github.event.inputs.stock_boot_url }}
+        run: |
+          cp out/arch/arm64/boot/Image.gz artifact/Image.gz
+          find out/arch/arm64/boot/dts -type f \( -name '*.dtb' -o -name '*.dtbo' \) -exec cp {} artifact/ \;
+          cp out/System.map artifact/System.map 2>/dev/null || true
+
+          STOCK=""
+          if [ -n "$URL" ]; then
+            curl -sSL --retry 3 -o /tmp/stock_boot.img "$URL" && STOCK=/tmp/stock_boot.img
+          elif [ -f prebuilt/stock_boot.img ]; then
+            STOCK=prebuilt/stock_boot.img
+          fi
+          if [ -z "$STOCK" ]; then
+            echo "::warning::没提供 stock boot.img，只出 AK3 zip + Image.gz + dtb"
+            exit 0
+          fi
+          python3 tools/repack_boot.py "$STOCK" artifact/Image.gz "artifact/boot-${DEVICE}.img"
+          echo "magic: $(head -c 8 artifact/boot-${DEVICE}.img)"
+          echo "kernel_size: $(od -An -tu4 -j8 -N4 artifact/boot-${DEVICE}.img | tr -d ' ')"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xaga-kernel
+          path: artifact/*
+          if-no-files-found: error
+          retention-days: 14
