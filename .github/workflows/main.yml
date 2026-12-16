@@ -55,7 +55,7 @@ jobs:
             arch/arm64/configs/vendor/xaga.config \
             arch/arm64/configs/vendor/xaga-vendor.config \
             arch/arm64/configs/vendor/xaga-7.3.config
-          # 必须带 LLVN，否则 CC_IS_CLANG=n，CFI/SCS/LTO/BTF 会被静默关掉
+          # 必须带 LLVM，否则 CC_IS_CLANG=n，CFI/SCS/LTO/BTF 会被静默关掉
           make O=out ARCH=arm64 LLVM=-18 olddefconfig
           grep -E "^CONFIG_(ARCH_MEDIATEK|TARGET_PRODUCT_[A-Z]+|CFI|LTO_CLANG_THIN|DEBUG_INFO_BTF)=" out/.config || true
 
