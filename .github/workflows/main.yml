@@ -45,8 +45,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang-18 lld-18 llvm-18 libclang-rt-18-dev \
             build-essential bc bison flex libssl-dev libelf-dev libdw-dev \
-            dwarves zstd cpio rsync kmod python3 xz-utils zip unzip
+            dwarves zstd cpio rsync kmod python3 xz-utils zip unzip \
+            cmake pkg-config libbpf-dev libzstd-dev zlib1g-dev binutils-dev
           clang-18 --version
+          # pahole 1.32: apt dwarves 1.25 cannot encode BTF when percpu vars exceed 4096
+          git clone --depth 1 --branch v1.32 https://github.com/acmel/dwarves.git /tmp/dwarves
+          cmake -S /tmp/dwarves -B /tmp/dwarves/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+          cmake --build /tmp/dwarves/build -j4
+          sudo cmake --install /tmp/dwarves/build
+          hash -r
+          pahole --version
 
       - name: 合并 xaga defconfig
         run: |
