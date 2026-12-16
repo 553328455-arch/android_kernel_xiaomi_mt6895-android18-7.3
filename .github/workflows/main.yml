@@ -49,6 +49,7 @@ jobs:
 
       - name: 合并 xaga defconfig
         run: |
+          mkdir -p out
           KCONFIG_CONFIG=out/.config scripts/kconfig/merge_config.sh -m -r -O out \
             arch/arm64/configs/gki_defconfig \
             arch/arm64/configs/vendor/xiaomi_mt6895.config \
