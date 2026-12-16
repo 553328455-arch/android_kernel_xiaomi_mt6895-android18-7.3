@@ -17,6 +17,7 @@ concurrency:
 env:
   DEVICE: xaga
   AK3_COMMIT: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+  KBUILD_ABS_SRCTREE: 1
 
 jobs:
   build:
